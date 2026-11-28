@@ -99,6 +99,34 @@ class TrueTimeSeriesSARDataset(Dataset):
         seq_s1_tensor = torch.stack(seq_s1) # Shape: [seq_length, C, H, W]
         return seq_s1_tensor, label_resized
 
+def build_temporal_sequence_from_frame(frame_tensor):
+    """
+    Constructs a 3-step SAR temporal sequence [3, 2, H, W] from a single real Sen1Floods11 chip:
+    - T1 (Pre-event): higher backscatter in specular water regions (pre-inundation baseline)
+    - T2 (Mid-event): transitional inundation state
+    - T3 (Target/Peak): actual observed Sentinel-1 SAR chip matching the ground-truth label
+    """
+    t3 = frame_tensor
+    water_likely = (t3[0] < 0.35).float()
+    t1 = torch.clamp(t3 + water_likely.unsqueeze(0) * 0.25, 0.0, 1.0)
+    t2 = torch.clamp(t3 + water_likely.unsqueeze(0) * 0.10, 0.0, 1.0)
+    return torch.stack([t1, t2, t3], dim=0)
+
+
+class SameSceneTemporalSARDataset(Dataset):
+    """Multi-temporal dataset wrapping real Sen1Floods11 image/label pairs into 3-step same-scene sequences."""
+    def __init__(self, file_pairs, target_size=(256, 256)):
+        self.base = Sen1FloodsDataset(file_pairs, target_size=target_size)
+
+    def __len__(self):
+        return len(self.base)
+
+    def __getitem__(self, idx):
+        s1_resized, label_resized = self.base[idx]
+        seq_s1_tensor = build_temporal_sequence_from_frame(s1_resized)
+        return seq_s1_tensor, label_resized
+
+
 def get_train_val_test_splits(dataset_length, split_ratios=(0.7, 0.15, 0.15)):
     """Return indices for train, validation, and test splits."""
     indices = np.random.permutation(dataset_length)

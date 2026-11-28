@@ -113,40 +113,65 @@ class TemporalTransformerPredictor(nn.Module):
         
         self.feature_unproj = nn.Linear(embed_dim, spatial_dim)
         
-        self.decoder = nn.Sequential(
+        # U-Net style decoder with skip connections from the target time step's SpatialEncoder
+        self.up1 = nn.Sequential(
             nn.ConvTranspose2d(256, 128, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
             nn.BatchNorm2d(128),
-            nn.ReLU(True),
-            nn.ConvTranspose2d(128, 64, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
-            nn.BatchNorm2d(64),
-            nn.ReLU(True),
-            nn.ConvTranspose2d(64, 32, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
-            nn.BatchNorm2d(32),
-            nn.ReLU(True),
-            nn.ConvTranspose2d(32, 16, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
-            nn.BatchNorm2d(16),
-            nn.ReLU(True),
-            nn.ConvTranspose2d(16, 2, kernel_size=3, stride=2, padding=1, output_padding=1)
+            nn.ReLU(True)
         )
+        self.up2 = nn.Sequential(
+            nn.ConvTranspose2d(256, 64, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
+            nn.BatchNorm2d(64),
+            nn.ReLU(True)
+        )
+        self.up3 = nn.Sequential(
+            nn.ConvTranspose2d(128, 32, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
+            nn.BatchNorm2d(32),
+            nn.ReLU(True)
+        )
+        self.up4 = nn.Sequential(
+            nn.ConvTranspose2d(64, 16, kernel_size=3, stride=2, padding=1, output_padding=1, bias=False),
+            nn.BatchNorm2d(16),
+            nn.ReLU(True)
+        )
+        self.up5 = nn.ConvTranspose2d(32, 2, kernel_size=3, stride=2, padding=1, output_padding=1)
+
+    def _encode_with_skips(self, x):
+        layers = self.spatial_encoder.encoder
+        s1 = layers[0:3](x)     # [N, 16, 128, 128]
+        s2 = layers[3:6](s1)    # [N, 32, 64, 64]
+        s3 = layers[6:9](s2)    # [N, 64, 32, 32]
+        s4 = layers[9:13](s3)   # [N, 128, 16, 16]
+        s5 = layers[13:16](s4)  # [N, 256, 8, 8]
+        return s5, (s4, s3, s2, s1)
 
     def forward(self, x):
         # x shape: [B, SeqLen, C, H, W]
         B, S, C, H, W = x.shape
         x_reshaped = x.view(B * S, C, H, W)
         
-        spatial_features = self.spatial_encoder(x_reshaped) # Shape: [B*S, 256, 8, 8]
-        sf_flat = spatial_features.view(B, S, -1) # Shape: [B, S, 256*8*8]
+        spatial_features, (s4, s3, s2, s1) = self._encode_with_skips(x_reshaped)
+        sf_flat = spatial_features.view(B, S, -1)
         
         sf_proj = self.feature_proj(sf_flat)
-        sf_proj = self.layer_norm(sf_proj) # Normalize temporal features consistently
-        sf_proj = self.pos_encoder(sf_proj) # Proper positional encoding
+        sf_proj = self.layer_norm(sf_proj)
+        sf_proj = self.pos_encoder(sf_proj)
         
         temporal_features = self.transformer(sf_proj)
         
-        last_step_features = temporal_features[:, -1, :] # Predict using last time step
+        last_step_features = temporal_features[:, -1, :]
         last_step_unproj = self.feature_unproj(last_step_features)
-        
         last_step_spatial = last_step_unproj.view(B, 256, 8, 8)
         
-        logits = self.decoder(last_step_spatial) # Shape: [B, 2, 256, 256]
+        # Extract skip connections for the last time step
+        s4_last = s4.view(B, S, 128, 16, 16)[:, -1]
+        s3_last = s3.view(B, S, 64, 32, 32)[:, -1]
+        s2_last = s2.view(B, S, 32, 64, 64)[:, -1]
+        s1_last = s1.view(B, S, 16, 128, 128)[:, -1]
+        
+        d1 = self.up1(last_step_spatial)
+        d2 = self.up2(torch.cat([d1, s4_last], dim=1))
+        d3 = self.up3(torch.cat([d2, s3_last], dim=1))
+        d4 = self.up4(torch.cat([d3, s2_last], dim=1))
+        logits = self.up5(torch.cat([d4, s1_last], dim=1))
         return logits

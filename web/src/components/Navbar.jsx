@@ -12,8 +12,8 @@ export default function Navbar({ activeTab, setActiveTab, healthInfo }) {
   ];
 
   return (
-    <header className="glass-header sticky top-0 z-50 px-8 py-4 flex flex-wrap items-center justify-between shadow-lg">
-      <div className="flex items-center gap-4">
+    <header className="glass-header sticky top-0 z-50 px-8 py-4 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 shadow-lg">
+      <div className="flex items-center gap-4 shrink-0">
         <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shadow-inner">
           <Radar className="w-6 h-6 animate-pulse" />
         </div>
@@ -29,7 +29,7 @@ export default function Navbar({ activeTab, setActiveTab, healthInfo }) {
       </div>
 
       {/* Tabs */}
-      <nav className="flex items-center gap-1.5 my-2 sm:my-0">
+      <nav className="flex flex-wrap items-center gap-2 my-1 sm:my-0">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;

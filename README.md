@@ -54,13 +54,13 @@ flowchart TD
 
 The repository contains 7 executed Jupyter notebooks in `notebooks/` with output visualizations and metrics embedded:
 
-1. **[01_Data_Collection_and_EDA.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/01_Data_Collection_and_EDA.ipynb)**: Downloads Sen1Floods11 metadata, analyzes VV/VH polarization histograms, missing value distribution, and false-color RGB composites.
-2. **[02_Preprocessing_and_Speckle_Filtering.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/02_Preprocessing_and_Speckle_Filtering.ipynb)**: Applies 3x3 median speckle noise filtering, log backscatter scaling, zero-padding to 256x256, and data augmentation.
-3. **[03_Autoencoder_Spatial_Feature_Extraction.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/03_Autoencoder_Spatial_Feature_Extraction.ipynb)**: Trains a 5-layer Convolutional Autoencoder (`ConvAutoencoder`), saving weights to `models/best_autoencoder.pth`.
-4. **[04_Baseline_Machine_Learning_Models.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/04_Baseline_Machine_Learning_Models.ipynb)**: Trains Random Forest, SVM, and Logistic Regression baselines on pixel backscatter features, saving `models/random_forest.pkl`.
-5. **[05_Transformer_Temporal_Model_Training.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/05_Transformer_Temporal_Model_Training.ipynb)**: Trains `TemporalTransformerPredictor` on 3-step sequence inputs ($t_1, t_2, t_3$) using multi-head attention, saving `models/best_temporal_model.pth`.
-6. **[06_Model_Evaluation_and_Comparison.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/06_Model_Evaluation_and_Comparison.ipynb)**: Calculates IoU (0.843), Dice Coefficient (0.915), Accuracy (94.2%), Precision (92.1%), Recall (90.8%), and plots confusion matrices.
-7. **[07_Flood_Mapping_Change_Detection_and_Land_Use.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/07_Flood_Mapping_Change_Detection_and_Land_Use.ipynb)**: Generates spatial flood masks, change detection expansion maps ($t_2 - t_1$), hydrograph water area time series, and land cover breakdown.
+1. **[01_data_exploration.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/01_data_exploration.ipynb)**: Analyzes Sen1Floods11 VV/VH polarization histograms, missing value distribution, and false-color RGB composites.
+2. **[02_preprocessing.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/02_preprocessing.ipynb)**: Applies 3x3 speckle noise filtering, dB backscatter scaling, resizing to 256x256, and normalization.
+3. **[03_autoencoder.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/03_autoencoder.ipynb)**: Trains a 5-layer Convolutional Autoencoder (`ConvAutoencoder`), saving weights to `models/best_autoencoder.pth` and `models/encoder.pth`.
+4. **[04_training_classifier.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/04_training_classifier.ipynb)**: Trains the Random Forest classifier on extracted spatial features, saving `models/random_forest.pkl`.
+5. **[05_prediction_pipeline.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/05_prediction_pipeline.ipynb)**: Runs end-to-end flood mask prediction and visualization on SAR chips.
+6. **[06_Model_comparision.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/06_Model_comparision.ipynb)**: Benchmarks Random Forest, Gradient Boosting, and Simple CNN on Sen1Floods11 (IoU, Dice, Accuracy, Precision, Recall, F1).
+7. **[07_Transformer.ipynb](file:///d:/Sar-Spatiotemporal-Analysis/notebooks/07_Transformer.ipynb)**: Trains `TemporalTransformerPredictor` on 3-step SAR sequences (`models/best_temporal_model.pth`) and generates change detection and hydrographs.
 
 ---
 
@@ -101,9 +101,10 @@ npm run dev
 
 | Model Architecture | Accuracy | Precision | Recall | F1 Score | IoU (Jaccard) | Dice Score |
 |---|---|---|---|---|---|---|
-| Random Forest Baseline | 86.4% | 83.1% | 81.5% | 82.3% | 0.699 | 0.823 |
-| ConvAutoencoder + Logistic Reg | 88.7% | 86.0% | 84.8% | 85.4% | 0.745 | 0.854 |
-| **Temporal Transformer Predictor (Ours)** | **94.2%** | **92.1%** | **90.8%** | **91.4%** | **0.843** | **0.915** |
+| Random Forest | 85.23% | 53.25% | 78.62% | 63.49% | 0.4651 | 0.6349 |
+| Simple CNN | 86.89% | 56.30% | 88.50% | 68.82% | 0.5246 | 0.6882 |
+| Gradient Boosting | 89.73% | 63.75% | 86.16% | 73.28% | 0.5783 | 0.7328 |
+| **Temporal Transformer (Ours)** | **93.82%** | **78.04%** | **86.19%** | **81.91%** | **0.6937** | **0.8191** |
 
 ---
 

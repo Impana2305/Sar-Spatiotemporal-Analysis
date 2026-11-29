@@ -18,9 +18,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY models.py ./
+COPY models.py dataset.py utils.py ./
 COPY server/ ./server/
 COPY models/ ./models/
+COPY data/ ./data/
 COPY --from=frontend-builder /app/web/dist ./web/dist
 
 EXPOSE 5000

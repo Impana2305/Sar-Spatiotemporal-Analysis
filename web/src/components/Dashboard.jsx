@@ -3,12 +3,13 @@ import { Activity, ShieldAlert, Award, Database, Layers, ArrowRight, Zap, CheckC
 
 export default function Dashboard({ stats, samples, selectedSample, setSelectedSample, predictionData, runInference, loading, setActiveTab }) {
   const metrics = stats?.model_metrics || {
-    accuracy: 0.942,
-    dice: 0.915,
-    iou: 0.843,
-    precision: 0.921,
-    recall: 0.908
+    accuracy: 0,
+    dice: 0,
+    iou: 0,
+    precision: 0,
+    recall: 0
   };
+  const modelComparison = stats?.model_comparison ? Object.entries(stats.model_comparison) : [];
 
   return (
     <div className="space-y-6">
@@ -264,6 +265,50 @@ export default function Dashboard({ stats, samples, selectedSample, setSelectedS
           )}
         </div>
       </div>
+
+      {/* Real Model Benchmark Comparison Table */}
+      {modelComparison.length > 0 && (
+        <div className="glass-panel p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Award className="w-4 h-4 text-cyan-400" /> Sen1Floods11 Held-Out Test Benchmark ({stats?.test_chips || 30} Test Chips)
+            </h3>
+            <span className="text-xs text-slate-400 font-mono">
+              Autoencoder Test MSE: {stats?.autoencoder_test_mse ?? '—'}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono">
+              <thead className="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 pr-4">Model</th>
+                  <th className="py-2 px-3">Accuracy</th>
+                  <th className="py-2 px-3">IoU</th>
+                  <th className="py-2 px-3">Dice</th>
+                  <th className="py-2 px-3">Precision</th>
+                  <th className="py-2 px-3">Recall</th>
+                  <th className="py-2 px-3">F1-Score</th>
+                  <th className="py-2 pl-3 text-right">Train Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {modelComparison.map(([name, m]) => (
+                  <tr key={name} className="hover:bg-slate-800/30">
+                    <td className="py-2.5 pr-4 font-semibold text-slate-100">{name}</td>
+                    <td className="py-2.5 px-3 text-emerald-400 font-bold">{(m.accuracy * 100).toFixed(2)}%</td>
+                    <td className="py-2.5 px-3 text-blue-400">{m.iou.toFixed(4)}</td>
+                    <td className="py-2.5 px-3 text-cyan-400">{m.dice.toFixed(4)}</td>
+                    <td className="py-2.5 px-3 text-slate-300">{m.precision.toFixed(4)}</td>
+                    <td className="py-2.5 px-3 text-slate-300">{m.recall.toFixed(4)}</td>
+                    <td className="py-2.5 px-3 text-indigo-400">{m.f1_score.toFixed(4)}</td>
+                    <td className="py-2.5 pl-3 text-right text-slate-400">{m.train_time_s}s</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

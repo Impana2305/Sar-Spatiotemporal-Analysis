@@ -20,7 +20,7 @@ export default function LandUse({ selectedSample, predictionData }) {
     setLoading(true);
     try {
       const res = await axios.post(`${API_BASE}/landuse`, {
-        seed: selectedSample?.seed || 101,
+        sample_id: selectedSample?.id,
       });
       setLandData(res.data);
     } catch (err) {

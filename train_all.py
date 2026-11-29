@@ -213,11 +213,16 @@ def main():
     results["models"]["Simple CNN"] = compute_dict(y_te, cnn_pred, cnn_time)
     print("Simple CNN:", results["models"]["Simple CNN"])
 
-    # 3. Train TemporalTransformerPredictor on SameSceneTemporalSARDataset
-    print("Training Temporal Transformer Predictor...")
-    tt_train_ds = SameSceneTemporalSARDataset(train_pairs, target_size=target_size)
-    tt_val_ds = SameSceneTemporalSARDataset(val_pairs, target_size=target_size)
-    tt_test_ds = SameSceneTemporalSARDataset(test_pairs, target_size=target_size)
+    # 3. Train TemporalTransformerPredictor on cached SameSceneTemporalSARDataset
+    print("Pre-caching temporal tensors in memory...", flush=True)
+    def cache_temporal(pairs_list):
+        ds = SameSceneTemporalSARDataset(pairs_list, target_size=target_size)
+        xs, ys = zip(*[ds[i] for i in range(len(ds))])
+        return TensorDataset(torch.stack(xs), torch.stack(ys))
+
+    tt_train_ds = cache_temporal(train_pairs)
+    tt_val_ds = cache_temporal(val_pairs)
+    tt_test_ds = cache_temporal(test_pairs)
 
     tt_train_loader = DataLoader(tt_train_ds, batch_size=4, shuffle=True, num_workers=0)
     tt_val_loader = DataLoader(tt_val_ds, batch_size=4, shuffle=False, num_workers=0)

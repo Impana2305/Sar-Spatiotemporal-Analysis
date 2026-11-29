@@ -19,7 +19,7 @@ export default function ExplainableAI({ selectedSample, predictionData }) {
     setLoading(true);
     try {
       const res = await axios.post(`${API_BASE}/explainability`, {
-        seed: selectedSample?.seed || 101,
+        sample_id: selectedSample?.id,
       });
       setXaiData(res.data);
     } catch (err) {

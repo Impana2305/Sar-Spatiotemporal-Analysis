@@ -20,7 +20,7 @@ export default function Hydrograph({ selectedSample, predictionData }) {
     setLoading(true);
     try {
       const res = await axios.post(`${API_BASE}/hydrograph`, {
-        seed: selectedSample?.seed || 101,
+        sample_id: selectedSample?.id,
       });
       setHydroData(res.data);
     } catch (err) {

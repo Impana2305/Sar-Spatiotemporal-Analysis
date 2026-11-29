@@ -75,7 +75,7 @@ export default function App() {
     setLoading(true);
     try {
       const res = await axios.post(`${API_BASE}/predict`, {
-        seed: selectedSample?.seed || 101,
+        sample_id: selectedSample?.id,
       });
       setPredictionData(res.data);
     } catch (err) {

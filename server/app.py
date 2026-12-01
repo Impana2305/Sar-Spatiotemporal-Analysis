@@ -130,25 +130,65 @@ def load_benchmark_metrics():
     return {}
 
 
+def _extract_geotiff_geo_and_date(src, fallback_label):
+    coords = None
+    bounds = None
+    if src.crs is not None:
+        try:
+            west, south, east, north = transform_bounds(src.crs, 'EPSG:4326', *src.bounds)
+            coords = [round((south + north) / 2.0, 4), round((west + east) / 2.0, 4)]
+            bounds = [[round(south, 6), round(west, 6)], [round(north, 6), round(east, 6)]]
+        except Exception:
+            coords = None
+            bounds = None
+    tags = src.tags() or {}
+    acq_date = (
+        tags.get('ACQUISITION_DATE')
+        or tags.get('TIFFTAG_DATETIME')
+        or tags.get('system:time_start')
+        or fallback_label
+    )
+    return coords, bounds, acq_date
+
+
 def get_available_samples():
     s1_dir = os.path.join(ROOT_DIR, 'data', 'sen1floods11', 'S1Hand')
     available = []
     for s in SEN1_SAMPLES:
-        if os.path.exists(os.path.join(s1_dir, s['s1_file'])):
-            available.append(s)
+        s1_path = os.path.join(s1_dir, s['s1_file'])
+        if os.path.exists(s1_path):
+            item = dict(s)
+            try:
+                with rasterio.open(s1_path) as src:
+                    coords, bounds, acq_date = _extract_geotiff_geo_and_date(src, s['date_t3'])
+                if coords is not None:
+                    item['coordinates'] = coords
+                if bounds is not None:
+                    item['bounds'] = bounds
+                item['date_t3'] = acq_date
+            except Exception:
+                pass
+            available.append(item)
     return available
 
 
 def load_real_sen1_sequence(sample_id):
     s1_dir = os.path.join(ROOT_DIR, 'data', 'sen1floods11', 'S1Hand')
     lbl_dir = os.path.join(ROOT_DIR, 'data', 'sen1floods11', 'LabelHand')
-    meta = next((s for s in SEN1_SAMPLES if s['id'] == sample_id), SEN1_SAMPLES[0])
+    meta = dict(next((s for s in SEN1_SAMPLES if s['id'] == sample_id), SEN1_SAMPLES[0]))
 
     s1_path = os.path.join(s1_dir, meta['s1_file'])
     lbl_path = os.path.join(lbl_dir, meta['label_file'])
 
     with rasterio.open(s1_path) as src:
         s1_data = src.read()
+        coords, bounds, acq_date = _extract_geotiff_geo_and_date(src, meta['date_t3'])
+    if coords is not None:
+        meta['coordinates'] = coords
+    if bounds is not None:
+        meta['bounds'] = bounds
+    meta['date_t3'] = acq_date
+
     s1_proc = preprocess_s1(s1_data)
     s1_t = torch.tensor(s1_proc, dtype=torch.float32).unsqueeze(0)
     s1_resized = F.interpolate(s1_t, size=(256, 256), mode='bilinear', align_corners=False).squeeze(0)
@@ -238,13 +278,7 @@ def parse_uploaded_geotiff(file_storage, polarization='dual'):
                 else:
                     raise ValueError(f"Unsupported polarization mode '{polarization}'. Use 'dual', 'vv', or 'vh'.")
 
-                coords = None
-                if src.crs is not None:
-                    try:
-                        west, south, east, north = transform_bounds(src.crs, 'EPSG:4326', *src.bounds)
-                        coords = [round((south + north) / 2.0, 4), round((west + east) / 2.0, 4)]
-                    except Exception:
-                        coords = None
+                coords, bounds, acq_date = _extract_geotiff_geo_and_date(src, file_storage.filename)
 
                 t = F.interpolate(
                     torch.tensor(proc, dtype=torch.float32).unsqueeze(0),
@@ -252,7 +286,7 @@ def parse_uploaded_geotiff(file_storage, polarization='dual'):
                     mode='bilinear',
                     align_corners=False,
                 ).squeeze(0)
-                return t.numpy(), coords
+                return t.numpy(), coords, bounds, acq_date
     except ValueError:
         raise
     except Exception as exc:
@@ -336,11 +370,11 @@ def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None):
         {'time_step': 'T3 (Observed Peak)', 'weight': round(float(t_norm[2]), 3), 'contribution': 'Primary observed Sentinel-1 SAR attribution'},
     ]
 
-    # Real feature salience from gradient energy on VV, VH, and temporal delta
+    # Real feature salience from model gradient energy on VV, VH, temporal delta, and cross-pol
     vv_sal = float(np.sum(np.abs(grads[:, 0])))
     vh_sal = float(np.sum(np.abs(grads[:, 1])))
-    delta_t3_t1 = float(np.mean(np.abs(seq_tensor[2].numpy() - seq_tensor[0].numpy()))) * (vv_sal + vh_sal) * 0.25
-    pol_ratio_sal = float(np.mean(np.abs(seq_tensor[2, 0].numpy() - seq_tensor[2, 1].numpy()))) * (vv_sal + vh_sal) * 0.25
+    delta_t3_t1 = float(np.sum(np.abs(grads[2] - grads[0])))
+    pol_ratio_sal = float(np.sum(np.abs(grads[:, 0] - grads[:, 1])))
     sal_total = vv_sal + vh_sal + delta_t3_t1 + pol_ratio_sal + 1e-8
     feature_salience = [
         {'feature': 'VV Backscatter (-dB)', 'importance': round(vv_sal / sal_total * 100.0, 1)},
@@ -468,8 +502,11 @@ def get_samples():
 def predict():
     data = request.json or {}
     sample_id = data.get('sample_id', SEN1_SAMPLES[0]['id'])
-    seq_tensor, gt_tensor, _ = load_real_sen1_sequence(sample_id)
+    seq_tensor, gt_tensor, meta = load_real_sen1_sequence(sample_id)
     results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor)
+    results['coordinates'] = meta.get('coordinates')
+    results['bounds'] = meta.get('bounds')
+    results['acquisition_dates'] = [meta.get('date_t1'), meta.get('date_t2'), meta.get('date_t3')]
     return jsonify(results)
 
 
@@ -485,12 +522,17 @@ def upload_and_predict():
 
     parsed_frames = []
     coords = None
+    bounds = None
+    acq_dates = []
     try:
         for f in files:
-            frame, file_coords = parse_uploaded_geotiff(f, polarization=polarization)
+            frame, file_coords, file_bounds, file_date = parse_uploaded_geotiff(f, polarization=polarization)
             parsed_frames.append(frame)
+            acq_dates.append(file_date)
             if coords is None and file_coords is not None:
                 coords = file_coords
+            if bounds is None and file_bounds is not None:
+                bounds = file_bounds
     except ValueError as err:
         return jsonify({'error': str(err)}), 400
 
@@ -500,6 +542,8 @@ def upload_and_predict():
     results['files_count'] = len(files)
     results['polarization'] = polarization
     results['coordinates'] = coords
+    results['bounds'] = bounds
+    results['acquisition_dates'] = acq_dates
     return jsonify(results)
 
 

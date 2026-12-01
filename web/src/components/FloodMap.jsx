@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Circle, LayersControl } from 'react-leaflet';
+import React, { useState, useEffect } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, ImageOverlay, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { Layers, Sliders, MapPin, AlertTriangle, Activity } from 'lucide-react';
 
@@ -11,12 +11,40 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
+function MapViewUpdater({ bounds, center }) {
+  const map = useMap();
+  useEffect(() => {
+    if (bounds && bounds.length === 2) {
+      map.fitBounds(bounds, { padding: [24, 24] });
+    } else if (center && center.length === 2) {
+      map.setView(center, 11);
+    }
+  }, [map, bounds, center]);
+  return null;
+}
+
 export default function FloodMap({ selectedSample, predictionData, samples, setSelectedSample }) {
-  const [activeStep, setActiveStep] = useState(1); // 0: T1, 1: T2, 2: T3
+  const [activeStep, setActiveStep] = useState(2); // 0: T1, 1: T2, 2: T3
   const [opacity, setOpacity] = useState(0.75);
   const [mapMode, setMapMode] = useState('probability'); // 'probability' | 'binary' | 'sar'
 
-  const center = selectedSample ? selectedSample.coordinates : [10.2833, 105.9667];
+  const center = predictionData?.coordinates || selectedSample?.coordinates || null;
+  const bounds = predictionData?.bounds || selectedSample?.bounds || null;
+  const acqDates = predictionData?.acquisition_dates || [
+    selectedSample?.date_t1,
+    selectedSample?.date_t2,
+    selectedSample?.date_t3,
+  ];
+
+  const getOverlayUrl = () => {
+    if (!predictionData?.visualizations) return null;
+    if (mapMode === 'probability') return predictionData.visualizations.prediction_mask;
+    if (mapMode === 'binary') return predictionData.visualizations.binary_mask;
+    const sarKeys = ['sar_t1', 'sar_t2', 'sar_t3'];
+    return predictionData.visualizations[sarKeys[activeStep]] || predictionData.visualizations.sar_t3;
+  };
+
+  const overlayUrl = getOverlayUrl();
 
   return (
     <div className="space-y-6">
@@ -29,7 +57,14 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
           <div>
             <h2 className="text-lg font-bold text-white">GIS Interactive Sentinel-1 Flood Overlay</h2>
             <p className="text-xs text-slate-400">
-              Coordinates: <span className="font-mono text-cyan-300">{center[0].toFixed(4)}°N, {center[1].toFixed(4)}°E</span>
+              Coordinates:{' '}
+              {center ? (
+                <span className="font-mono text-cyan-300">
+                  {center[0].toFixed(4)}°, {center[1].toFixed(4)}°
+                </span>
+              ) : (
+                <span className="font-mono text-amber-300">No georeferenced coordinates available</span>
+              )}
             </p>
           </div>
         </div>
@@ -82,60 +117,79 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* Leaflet Map (Left 3 cols) */}
         <div className="lg:col-span-3 glass-panel p-2 relative h-[550px] overflow-hidden rounded-2xl">
-          <MapContainer
-            center={center}
-            zoom={8}
-            scrollWheelZoom={true}
-            style={{ height: '100%', width: '100%', borderRadius: '12px' }}
-          >
-            {/* Esri World Imagery / OpenStreetMap base */}
-            <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
-
-            {/* Region Markers */}
-            {samples.map((s) => (
-              <Marker
-                key={s.id}
-                position={s.coordinates}
-                eventHandlers={{
-                  click: () => setSelectedSample(s),
-                }}
-              >
-                <Popup className="bg-slate-900 text-slate-100">
-                  <div className="p-1">
-                    <strong className="text-sm font-bold text-cyan-400">{s.name}</strong>
-                    <p className="text-xs text-slate-300 mt-1">{s.description}</p>
-                  </div>
-                </Popup>
-              </Marker>
-            ))}
-
-            {/* Simulated Flood Overlay Circle */}
-            <Circle
+          {center ? (
+            <MapContainer
               center={center}
-              radius={25000}
-              pathOptions={{
-                color: mapMode === 'probability' ? '#06b6d4' : mapMode === 'binary' ? '#2563eb' : '#a855f7',
-                fillColor: mapMode === 'probability' ? '#0891b2' : mapMode === 'binary' ? '#3b82f6' : '#c084fc',
-                fillOpacity: opacity,
-                weight: 2,
-              }}
-            />
-          </MapContainer>
+              zoom={11}
+              scrollWheelZoom={true}
+              style={{ height: '100%', width: '100%', borderRadius: '12px' }}
+            >
+              <MapViewUpdater bounds={bounds} center={center} />
+              <TileLayer
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              />
+
+              {/* Region Markers for available benchmark samples */}
+              {samples.map((s) => (
+                <Marker
+                  key={s.id}
+                  position={s.coordinates}
+                  eventHandlers={{
+                    click: () => setSelectedSample(s),
+                  }}
+                >
+                  <Popup className="bg-slate-900 text-slate-100">
+                    <div className="p-1">
+                      <strong className="text-sm font-bold text-cyan-400">{s.name}</strong>
+                      <p className="text-xs text-slate-300 mt-1">{s.description}</p>
+                    </div>
+                  </Popup>
+                </Marker>
+              ))}
+
+              {/* Active uploaded location marker */}
+              {selectedSample?.id === 'uploaded_raster' && center && (
+                <Marker position={center}>
+                  <Popup className="bg-slate-900 text-slate-100">
+                    <div className="p-1">
+                      <strong className="text-sm font-bold text-cyan-400">{selectedSample.name}</strong>
+                      <p className="text-xs text-slate-300 mt-1">{selectedSample.description}</p>
+                    </div>
+                  </Popup>
+                </Marker>
+              )}
+
+              {/* Georeferenced Model Prediction / SAR Composite Overlay */}
+              {overlayUrl && bounds && (
+                <ImageOverlay url={overlayUrl} bounds={bounds} opacity={opacity} />
+              )}
+            </MapContainer>
+          ) : (
+            <div className="h-full w-full flex flex-col items-center justify-center text-slate-400 font-mono text-xs p-6 text-center space-y-2">
+              <MapPin className="w-8 h-8 text-amber-400/70" />
+              <p className="text-sm text-slate-200 font-semibold">No georeferenced SAR coordinates available</p>
+              <p>Select a Sen1Floods11 region or upload georeferenced T1, T2, T3 GeoTIFF files to render the map overlay.</p>
+            </div>
+          )}
+
+          {center && !bounds && (
+            <div className="absolute top-4 left-4 right-4 z-[1000] p-3 rounded-xl bg-amber-950/90 border border-amber-500/40 text-amber-200 text-xs font-mono">
+              Georeferenced bounding box unavailable for this raster; spatial overlay cannot be projected onto the map.
+            </div>
+          )}
 
           {/* Floating Time Slider Overlay on Map */}
-          <div className="absolute bottom-6 left-6 right-6 z-[1000] glass-panel p-3 bg-slate-950/85 backdrop-blur-md border border-cyan-500/30 flex items-center justify-between">
+          <div className="absolute bottom-6 left-6 right-6 z-[1000] glass-panel p-3 bg-slate-950/85 backdrop-blur-md border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3">
               <Activity className="w-4 h-4 text-cyan-400 animate-pulse" />
               <span className="text-xs font-mono text-cyan-300 font-semibold">TEMPORAL TIMELINE:</span>
             </div>
-            
-            <div className="flex items-center gap-4 text-xs font-mono">
-              {['T1: Pre-Event', 'T2: Peak Flood', 'T3: Post-Event'].map((label, idx) => (
+
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              {['T1', 'T2', 'T3'].map((prefix, idx) => (
                 <button
-                  key={idx}
+                  key={prefix}
                   onClick={() => setActiveStep(idx)}
                   className={`px-3 py-1.5 rounded-lg border transition-all ${
                     activeStep === idx
@@ -143,7 +197,7 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
                       : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-slate-200'
                   }`}
                 >
-                  {label}
+                  {prefix}: {acqDates[idx] || 'Unavailable'}
                 </button>
               ))}
             </div>
@@ -162,17 +216,19 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
             <div className="space-y-3 text-xs font-mono">
               <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800">
                 <span className="text-slate-400 block mb-1">TARGET LOCATION</span>
-                <span className="text-sm font-bold text-slate-100">{selectedSample?.name || 'Mekong Delta'}</span>
+                <span className="text-sm font-bold text-slate-100">
+                  {selectedSample?.name || 'No region or upload selected'}
+                </span>
               </div>
 
-              <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800">
+              <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800 space-y-1">
                 <span className="text-slate-400 block mb-1">ACQUISITION DATES</span>
-                <span className="text-slate-200 block">T1: {selectedSample?.date_t1}</span>
-                <span className="text-cyan-300 font-bold block">T2: {selectedSample?.date_t2}</span>
-                <span className="text-slate-200 block">T3: {selectedSample?.date_t3}</span>
+                <span className="text-slate-200 block">T1: {acqDates[0] || 'Unavailable'}</span>
+                <span className="text-slate-200 block">T2: {acqDates[1] || 'Unavailable'}</span>
+                <span className="text-cyan-300 font-bold block">T3: {acqDates[2] || 'Unavailable'}</span>
               </div>
 
-              {predictionData && (
+              {predictionData ? (
                 <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800 space-y-2">
                   <span className="text-slate-400 block">PREDICTED METRICS</span>
                   <div className="flex justify-between">
@@ -189,6 +245,10 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
                     <span>Confidence:</span>
                     <span className="text-emerald-400 font-bold">{predictionData.metrics.confidence}%</span>
                   </div>
+                </div>
+              ) : (
+                <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-slate-400">
+                  Run model inference or upload 3 SAR GeoTIFFs to view predicted flood metrics.
                 </div>
               )}
             </div>

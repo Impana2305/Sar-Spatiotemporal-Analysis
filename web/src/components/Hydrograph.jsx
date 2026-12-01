@@ -89,25 +89,44 @@ export default function Hydrograph({ selectedSample, predictionData }) {
           </span>
         </div>
 
-        <div className="h-80 w-full pt-4">
+        <div className="w-full pt-4" style={{ height: '320px', minHeight: '320px' }}>
           {series.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={series} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+            <ResponsiveContainer width="100%" height={300} minWidth={0}>
+              <AreaChart data={series} margin={{ top: 15, right: 35, left: 10, bottom: 5 }}>
                 <defs>
                   <linearGradient id="waterColor" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.6} />
-                    <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
+                    <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.05} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="time" stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 12 }} />
-                <YAxis stroke="#94a3b8" tick={{ fill: '#94a3b8', fontSize: 12 }} unit="%" />
+                <XAxis
+                  dataKey="time"
+                  stroke="#94a3b8"
+                  padding={{ left: 28, right: 28 }}
+                  tick={{ fill: '#94a3b8', fontSize: 11 }}
+                />
+                <YAxis
+                  stroke="#94a3b8"
+                  domain={[0, (dataMax) => Math.ceil(Math.max(dataMax * 1.15, 5))]}
+                  tick={{ fill: '#94a3b8', fontSize: 12 }}
+                  unit="%"
+                />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#0f172a', borderColor: '#38bdf8', borderRadius: '8px', color: '#f8fafc' }}
                 />
                 <ReferenceLine y={15} label={{ value: 'Flood Risk Warning Threshold (15%)', fill: '#eab308', fontSize: 11 }} stroke="#eab308" strokeDasharray="4 4" />
                 <ReferenceLine y={25} label={{ value: 'Critical Emergency Threshold (25%)', fill: '#f43f5e', fontSize: 11 }} stroke="#f43f5e" strokeDasharray="4 4" />
-                <Area type="monotone" dataKey="water_coverage_pct" stroke="#38bdf8" strokeWidth={3} fillOpacity={1} fill="url(#waterColor)" />
+                <Area
+                  type="monotone"
+                  dataKey="water_coverage_pct"
+                  stroke="#38bdf8"
+                  strokeWidth={3}
+                  dot={{ r: 5, fill: '#38bdf8', stroke: '#0f172a', strokeWidth: 2 }}
+                  activeDot={{ r: 7, fill: '#7dd3fc' }}
+                  fillOpacity={1}
+                  fill="url(#waterColor)"
+                />
               </AreaChart>
             </ResponsiveContainer>
           ) : (

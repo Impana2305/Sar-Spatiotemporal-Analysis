@@ -14,11 +14,15 @@ L.Icon.Default.mergeOptions({
 function MapViewUpdater({ bounds, center }) {
   const map = useMap();
   useEffect(() => {
-    if (bounds && bounds.length === 2) {
-      map.fitBounds(bounds, { padding: [24, 24] });
-    } else if (center && center.length === 2) {
-      map.setView(center, 11);
-    }
+    const timer = setTimeout(() => {
+      map.invalidateSize();
+      if (bounds && bounds.length === 2) {
+        map.fitBounds(bounds, { padding: [24, 24] });
+      } else if (center && center.length === 2) {
+        map.setView(center, 11);
+      }
+    }, 100);
+    return () => clearTimeout(timer);
   }, [map, bounds, center]);
   return null;
 }
@@ -162,7 +166,13 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
 
               {/* Georeferenced Model Prediction / SAR Composite Overlay */}
               {overlayUrl && bounds && (
-                <ImageOverlay url={overlayUrl} bounds={bounds} opacity={opacity} />
+                <ImageOverlay
+                  key={`${mapMode}-${activeStep}-${bounds.flat().join(',')}`}
+                  url={overlayUrl}
+                  bounds={bounds}
+                  opacity={opacity}
+                  zIndex={400}
+                />
               )}
             </MapContainer>
           ) : (

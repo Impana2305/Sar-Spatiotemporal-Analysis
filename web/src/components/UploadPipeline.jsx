@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { Upload, CheckCircle2, FileUp, Cpu, Activity, AlertCircle, Eye, Layers } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Upload, CheckCircle2, FileUp, Cpu, Activity, AlertCircle, X } from 'lucide-react';
 
 export default function UploadPipeline({ handleFileUpload, loading, predictionData, uploadError, setUploadError }) {
   const [dragOver, setDragOver] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [polarization, setPolarization] = useState('dual');
   const [localError, setLocalError] = useState(null);
+  const fileInputRef = useRef(null);
 
   const validateFiles = (files) => {
     if (files.length !== 3) {
@@ -19,9 +20,29 @@ export default function UploadPipeline({ handleFileUpload, loading, predictionDa
   };
 
   const applySelection = (files) => {
+    const next =
+      uploadedFiles.length > 0 && uploadedFiles.length < 3 && files.length < 3
+        ? [...uploadedFiles, ...files].slice(0, 3)
+        : files.slice(0, 3);
     setUploadError?.(null);
-    setLocalError(validateFiles(files));
-    setUploadedFiles(files.slice(0, 3));
+    setLocalError(next.length > 0 ? validateFiles(next) : null);
+    setUploadedFiles(next);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const removeFile = (idxToRemove) => {
+    const next = uploadedFiles.filter((_, idx) => idx !== idxToRemove);
+    setUploadError?.(null);
+    setLocalError(next.length > 0 ? validateFiles(next) : null);
+    setUploadedFiles(next);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const clearAllFiles = () => {
+    setUploadError?.(null);
+    setLocalError(null);
+    setUploadedFiles([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleFileDrop = (e) => {
@@ -86,6 +107,7 @@ export default function UploadPipeline({ handleFileUpload, loading, predictionDa
             }`}
           >
             <input
+              ref={fileInputRef}
               type="file"
               multiple
               onChange={handleFileSelect}
@@ -135,11 +157,35 @@ export default function UploadPipeline({ handleFileUpload, loading, predictionDa
           {/* File list */}
           {uploadedFiles.length > 0 && (
             <div className="space-y-2 font-mono text-xs">
-              <span className="text-slate-400 block">SELECTED FILES ({uploadedFiles.length}):</span>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">SELECTED FILES ({uploadedFiles.length}/3):</span>
+                <button
+                  type="button"
+                  onClick={clearAllFiles}
+                  className="text-rose-400 hover:text-rose-300 underline text-[11px]"
+                >
+                  Clear all
+                </button>
+              </div>
               {uploadedFiles.map((f, idx) => (
-                <div key={idx} className="p-3 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
-                  <span className="text-cyan-300 font-bold">{f.name}</span>
-                  <span className="text-slate-400">{(f.size / 1024).toFixed(1)} KB</span>
+                <div key={`${f.name}-${idx}`} className="p-3 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">
+                      T{idx + 1}
+                    </span>
+                    <span className="text-cyan-300 font-bold truncate">{f.name}</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-slate-400">{(f.size / 1024).toFixed(1)} KB</span>
+                    <button
+                      type="button"
+                      onClick={() => removeFile(idx)}
+                      aria-label={`Remove ${f.name}`}
+                      className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

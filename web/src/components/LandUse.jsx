@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { PieChart as RePie, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
-import { PieChart, Trees, Droplets, AlertTriangle, AlertCircle } from 'lucide-react';
+import { PieChart, Trees, Droplets, AlertCircle } from 'lucide-react';
 import { API_BASE } from '../config';
 
 export default function LandUse({ selectedSample, predictionData }) {
@@ -67,16 +67,6 @@ export default function LandUse({ selectedSample, predictionData }) {
         <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs font-mono flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {landData && !landData.lulc_available && landData.lulc_message && (
-        <div className="p-4 rounded-xl bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs font-mono flex items-start gap-3">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-bold block text-amber-300 mb-1">4-Class LULC Classifier Unavailable</span>
-            <span>{landData.lulc_message} Displaying the verified 2-class model segmentation below.</span>
-          </div>
         </div>
       )}
 

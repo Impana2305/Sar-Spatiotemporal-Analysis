@@ -201,7 +201,8 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
                 <button
                   key={prefix}
                   onClick={() => setActiveStep(idx)}
-                  className={`px-3 py-1.5 rounded-lg border transition-all ${
+                  title={`${prefix}: ${acqDates[idx] || 'Unavailable'}`}
+                  className={`px-3 py-1.5 rounded-lg border transition-all max-w-[220px] truncate ${
                     activeStep === idx
                       ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60 font-bold'
                       : 'bg-slate-900/60 text-slate-400 border-slate-800 hover:text-slate-200'
@@ -231,11 +232,11 @@ export default function FloodMap({ selectedSample, predictionData, samples, setS
                 </span>
               </div>
 
-              <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800 space-y-1">
+              <div className="bg-slate-900/60 p-3 rounded-lg border border-slate-800 space-y-1.5 overflow-hidden">
                 <span className="text-slate-400 block mb-1">ACQUISITION DATES</span>
-                <span className="text-slate-200 block">T1: {acqDates[0] || 'Unavailable'}</span>
-                <span className="text-slate-200 block">T2: {acqDates[1] || 'Unavailable'}</span>
-                <span className="text-cyan-300 font-bold block">T3: {acqDates[2] || 'Unavailable'}</span>
+                <span className="text-slate-200 block break-all">T1: {acqDates[0] || 'Unavailable'}</span>
+                <span className="text-slate-200 block break-all">T2: {acqDates[1] || 'Unavailable'}</span>
+                <span className="text-cyan-300 font-bold block break-all">T3: {acqDates[2] || 'Unavailable'}</span>
               </div>
 
               {predictionData ? (

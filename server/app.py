@@ -293,7 +293,7 @@ def parse_uploaded_geotiff(file_storage, polarization='dual'):
         raise ValueError(f"Failed to read GeoTIFF '{file_storage.filename}': {exc}")
 
 
-def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None):
+def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None, acquisition_dates=None):
     """Runs real Autoencoder + Temporal Transformer inference, gradient XAI, LULC & hydrograph."""
     if temporal_model is None:
         raise RuntimeError("TemporalTransformerPredictor model is not loaded.")
@@ -387,38 +387,50 @@ def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None):
     diff_map = np.abs(seq_tensor[2, 0].numpy() - seq_tensor[0, 0].numpy())
     diff_map = (diff_map - diff_map.min()) / (diff_map.max() - diff_map.min() + 1e-8)
 
-    # Real Land Use / Land Cover breakdown derived from SAR backscatter & polarization on non-water pixels
-    vv_obs = seq_tensor[2, 0].numpy()
-    vh_obs = seq_tensor[2, 1].numpy()
-    non_water = (binary_pred == 0)
-    veg_mask = non_water & ((vh_obs > 0.32) | ((vv_obs - vh_obs) < 0.12))
-    urban_mask = non_water & (~veg_mask) & (vv_obs > 0.62)
-    bare_mask = non_water & (~veg_mask) & (~urban_mask)
+    # Check whether a genuine trained 4-class LULC classifier exists
+    lulc_classes = getattr(rf_model, 'classes_', []) if rf_model is not None else []
+    lulc_available = len(lulc_classes) >= 4
+    land_use = []
+    lulc_message = None
+    if not lulc_available:
+        lulc_message = (
+            "No trained 4-class Land Use / Land Cover (LULC) classifier is available. "
+            "The loaded models (Temporal Transformer and Random Forest) are trained for 2-class "
+            "flood vs. non-flood segmentation on Sen1Floods11."
+        )
 
-    water_pct = round(water_area_pct, 1)
-    veg_pct = round(float(np.sum(veg_mask) / total_pixels * 100.0), 1)
-    urban_pct = round(float(np.sum(urban_mask) / total_pixels * 100.0), 1)
-    bare_pct = round(float(np.sum(bare_mask) / total_pixels * 100.0), 1)
-
-    land_use = [
-        {'name': 'Inundated Water Body', 'percentage': water_pct, 'color': '#3b82f6'},
-        {'name': 'Vegetation & Crops', 'percentage': veg_pct, 'color': '#22c55e'},
-        {'name': 'Urban & Built-up Structure', 'percentage': urban_pct, 'color': '#ef4444'},
-        {'name': 'Bare Soil / Barren Land', 'percentage': bare_pct, 'color': '#eab308'},
+    binary_cover_distribution = [
+        {'name': 'Inundated Water / Flood', 'percentage': round(water_area_pct, 2), 'color': '#3b82f6'},
+        {'name': 'Non-Flooded Terrain', 'percentage': round(100.0 - water_area_pct, 2), 'color': '#22c55e'},
     ]
 
-    # Real Temporal Hydrograph computed across T1, T2, T3 frames
+    # Real Temporal Hydrograph computed across T1, T2, T3 predicted flood masks
+    dates = acquisition_dates or ['T1', 'T2', 'T3']
     step_pcts = []
     for t_idx in range(3):
-        frame_seq = seq_tensor[t_idx].unsqueeze(0).repeat(3, 1, 1, 1).unsqueeze(0).to(DEVICE)
-        with torch.no_grad():
-            step_pred = torch.argmax(temporal_model(frame_seq), dim=1)[0].cpu().numpy()
-        step_pcts.append(round(float(np.mean(step_pred) * 100.0), 2))
+        if t_idx == 2:
+            step_pcts.append(round(water_area_pct, 2))
+        else:
+            frame_seq = seq_tensor[t_idx].unsqueeze(0).repeat(3, 1, 1, 1).unsqueeze(0).to(DEVICE)
+            with torch.no_grad():
+                step_pred = torch.argmax(temporal_model(frame_seq), dim=1)[0].cpu().numpy()
+            step_pcts.append(round(float(np.mean(step_pred) * 100.0), 2))
+
+    stage_names = ['T1', 'T2', 'T3']
+    peak_idx = int(np.argmax(step_pcts))
+    peak_pct = step_pcts[peak_idx]
+    peak_label = f"{stage_names[peak_idx]} ({dates[peak_idx]})"
 
     hydro_series = [
-        {'time': 'T1 (Pre-Event)', 'water_coverage_pct': step_pcts[0], 'flood_risk_threshold': 15.0, 'critical_alarm_threshold': 25.0},
-        {'time': 'T2 (Mid-Event)', 'water_coverage_pct': step_pcts[1], 'flood_risk_threshold': 15.0, 'critical_alarm_threshold': 25.0},
-        {'time': 'T3 (Observed Peak)', 'water_coverage_pct': round(water_area_pct, 2), 'flood_risk_threshold': 15.0, 'critical_alarm_threshold': 25.0},
+        {
+            'time': f"{stage_names[i]} ({dates[i]})",
+            'stage': stage_names[i],
+            'date': dates[i],
+            'water_coverage_pct': step_pcts[i],
+            'flood_risk_threshold': 15.0,
+            'critical_alarm_threshold': 25.0,
+        }
+        for i in range(3)
     ]
 
     vv_t1, vh_t1 = seq_tensor[0, 0].numpy(), seq_tensor[0, 1].numpy()
@@ -442,11 +454,16 @@ def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None):
             'attention_weights': attn_weights,
             'feature_salience': feature_salience,
         },
+        'lulc_available': lulc_available,
+        'lulc_message': lulc_message,
         'land_use': land_use,
+        'binary_cover_distribution': binary_cover_distribution,
         'hydrograph': {
             'time_series': hydro_series,
-            'peak_coverage_pct': round(max(step_pcts[0], step_pcts[1], water_area_pct), 2),
-            'peak_day': 'T3 (Observed Peak)' if water_area_pct >= max(step_pcts[:2]) else 'T2 (Mid-Event)',
+            'peak_coverage_pct': peak_pct,
+            'peak_day': peak_label,
+            'peak_stage': stage_names[peak_idx],
+            'delta_t3_t1_pct': round(step_pcts[2] - step_pcts[0], 2),
         },
     }
 
@@ -503,10 +520,11 @@ def predict():
     data = request.json or {}
     sample_id = data.get('sample_id', SEN1_SAMPLES[0]['id'])
     seq_tensor, gt_tensor, meta = load_real_sen1_sequence(sample_id)
-    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor)
+    acq_dates = [meta.get('date_t1'), meta.get('date_t2'), meta.get('date_t3')]
+    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor, acquisition_dates=acq_dates)
     results['coordinates'] = meta.get('coordinates')
     results['bounds'] = meta.get('bounds')
-    results['acquisition_dates'] = [meta.get('date_t1'), meta.get('date_t2'), meta.get('date_t3')]
+    results['acquisition_dates'] = acq_dates
     return jsonify(results)
 
 
@@ -537,7 +555,7 @@ def upload_and_predict():
         return jsonify({'error': str(err)}), 400
 
     seq_tensor = torch.tensor(np.array(parsed_frames), dtype=torch.float32)  # [3, 2, 256, 256]
-    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None)
+    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None, acquisition_dates=acq_dates)
     results['uploaded_filename'] = ', '.join(f.filename for f in files)
     results['files_count'] = len(files)
     results['polarization'] = polarization
@@ -560,8 +578,9 @@ def explainability():
 def hydrograph():
     data = request.json or {}
     sample_id = data.get('sample_id', SEN1_SAMPLES[0]['id'])
-    seq_tensor, gt_tensor, _ = load_real_sen1_sequence(sample_id)
-    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor)
+    seq_tensor, gt_tensor, meta = load_real_sen1_sequence(sample_id)
+    acq_dates = [meta.get('date_t1'), meta.get('date_t2'), meta.get('date_t3')]
+    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor, acquisition_dates=acq_dates)
     return jsonify(results['hydrograph'])
 
 
@@ -569,9 +588,15 @@ def hydrograph():
 def landuse():
     data = request.json or {}
     sample_id = data.get('sample_id', SEN1_SAMPLES[0]['id'])
-    seq_tensor, gt_tensor, _ = load_real_sen1_sequence(sample_id)
-    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor)
-    return jsonify({'land_use_distribution': results['land_use']})
+    seq_tensor, gt_tensor, meta = load_real_sen1_sequence(sample_id)
+    acq_dates = [meta.get('date_t1'), meta.get('date_t2'), meta.get('date_t3')]
+    results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=gt_tensor, acquisition_dates=acq_dates)
+    return jsonify({
+        'lulc_available': results['lulc_available'],
+        'lulc_message': results['lulc_message'],
+        'land_use_distribution': results['land_use'],
+        'binary_cover_distribution': results['binary_cover_distribution'],
+    })
 
 
 # --- FRONTEND SPA SERVING ---

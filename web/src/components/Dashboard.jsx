@@ -198,8 +198,8 @@ export default function Dashboard({ stats, samples, selectedSample, setSelectedS
         <div className="lg:col-span-2 glass-panel p-5 space-y-5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <div>
-              <h3 className="text-base font-bold text-white">Current Region Assessment</h3>
-              <p className="text-xs text-slate-400">{selectedSample?.name || 'Mekong Delta'}</p>
+              <h3 className="text-base font-bold text-white">Current Assessment</h3>
+              <p className="text-xs text-slate-400">{selectedSample?.name || 'No region or upload selected'}</p>
             </div>
             {predictionData && (
               <div className={`px-3 py-1 rounded-full font-mono text-xs font-bold border ${
@@ -252,8 +252,14 @@ export default function Dashboard({ stats, samples, selectedSample, setSelectedS
 </div>
                 </div>
                 <div>
-                  <span className="text-slate-400 block mb-1">BATCH SEGMENTATION IoU</span>
-                  <span className="text-lg font-bold text-blue-400">{predictionData.metrics.iou}</span>
+                  <span className="text-slate-400 block mb-1">
+                    {predictionData.metrics.has_ground_truth ? 'SAMPLE SEGMENTATION IoU' : 'AUTOENCODER RECON MSE'}
+                  </span>
+                  <span className="text-lg font-bold text-blue-400">
+                    {predictionData.metrics.has_ground_truth
+                      ? predictionData.metrics.iou
+                      : (predictionData.metrics.autoencoder_mse ?? 'N/A')}
+                  </span>
                 </div>
               </div>
             </div>

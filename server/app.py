@@ -9,6 +9,7 @@ import torch.nn.functional as F
 from PIL import Image
 import joblib
 import rasterio
+from rasterio.warp import transform_bounds
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
 
@@ -185,37 +186,92 @@ def array_to_base64_sar(vv_arr, vh_arr=None):
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode('utf-8')
 
 
-def parse_uploaded_image(file_storage):
-    """Parses an uploaded file (GeoTIFF, PNG, JPG) into a normalized [2, 256, 256] float32 array."""
+def _normalize_single_band(arr_2d, clip_min=-30.0, clip_max=0.0, default_val=-25.0):
+    arr_2d = np.nan_to_num(arr_2d.astype(np.float32), nan=default_val)
+    from scipy.ndimage import uniform_filter
+    filtered = uniform_filter(arr_2d, size=3)
+    if np.max(filtered) <= 5.0 and np.min(filtered) < 0.0:
+        clipped = np.clip(filtered, clip_min, clip_max)
+        return (clipped - clip_min) / (clip_max - clip_min)
+    denom = np.max(filtered) - np.min(filtered)
+    if denom < 1e-6:
+        raise ValueError("Uploaded raster band has constant/zero variance.")
+    return (filtered - np.min(filtered)) / denom
+
+
+def parse_uploaded_geotiff(file_storage, polarization='dual'):
+    """
+    Validates and parses an uploaded GeoTIFF (.tif/.tiff) into a [2, 256, 256] float32 tensor
+    according to polarization ('dual', 'vv', or 'vh'), returning (array, coords_or_none).
+    """
+    filename = (file_storage.filename or '').lower()
+    if not (filename.endswith('.tif') or filename.endswith('.tiff')):
+        raise ValueError(f"Unsupported file '{file_storage.filename}'. Only GeoTIFF (.tif, .tiff) SAR files are supported.")
+
     raw_bytes = file_storage.read()
-    # Try rasterio first for GeoTIFFs
+    if not raw_bytes:
+        raise ValueError(f"Uploaded file '{file_storage.filename}' is empty.")
+
     try:
         with rasterio.MemoryFile(raw_bytes) as memfile:
             with memfile.open() as src:
                 arr = src.read()
-                if arr.shape[0] >= 2:
-                    proc = preprocess_s1(arr[:2])
-                    t = F.interpolate(torch.tensor(proc, dtype=torch.float32).unsqueeze(0), size=(256, 256), mode='bilinear', align_corners=False).squeeze(0)
-                    return t.numpy()
-    except Exception:
-        pass
+                if arr.ndim != 3 or arr.shape[1] < 16 or arr.shape[2] < 16:
+                    raise ValueError(f"Invalid raster dimensions in '{file_storage.filename}': {arr.shape}.")
 
-    # Fallback to PIL for PNG/JPG
-    img = Image.open(io.BytesIO(raw_bytes)).resize((256, 256), Image.Resampling.BILINEAR)
-    arr = np.array(img, dtype=np.float32)
-    if arr.ndim == 2:
-        vv, vh = arr, arr * 0.85
-    else:
-        vv = arr[:, :, 0]
-        vh = arr[:, :, 1] if arr.shape[2] > 1 else arr[:, :, 0] * 0.85
-    vv = (vv - vv.min()) / (vv.max() - vv.min() + 1e-6)
-    vh = (vh - vh.min()) / (vh.max() - vh.min() + 1e-6)
-    return np.stack([vv, vh], axis=0)
+                if polarization == 'dual':
+                    if arr.shape[0] < 2:
+                        raise ValueError(
+                            f"Dual-polarization (VV + VH) selected, but '{file_storage.filename}' only has {arr.shape[0]} band."
+                        )
+                    proc = np.stack([
+                        _normalize_single_band(arr[0], -30.0, 0.0, -25.0),
+                        _normalize_single_band(arr[1], -35.0, -5.0, -30.0),
+                    ], axis=0)
+                elif polarization == 'vv':
+                    vv = _normalize_single_band(arr[0], -30.0, 0.0, -25.0)
+                    proc = np.stack([vv, vv], axis=0)
+                elif polarization == 'vh':
+                    band_idx = 1 if arr.shape[0] >= 2 else 0
+                    vh = _normalize_single_band(arr[band_idx], -35.0, -5.0, -30.0)
+                    proc = np.stack([vh, vh], axis=0)
+                else:
+                    raise ValueError(f"Unsupported polarization mode '{polarization}'. Use 'dual', 'vv', or 'vh'.")
+
+                coords = None
+                if src.crs is not None:
+                    try:
+                        west, south, east, north = transform_bounds(src.crs, 'EPSG:4326', *src.bounds)
+                        coords = [round((south + north) / 2.0, 4), round((west + east) / 2.0, 4)]
+                    except Exception:
+                        coords = None
+
+                t = F.interpolate(
+                    torch.tensor(proc, dtype=torch.float32).unsqueeze(0),
+                    size=(256, 256),
+                    mode='bilinear',
+                    align_corners=False,
+                ).squeeze(0)
+                return t.numpy(), coords
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Failed to read GeoTIFF '{file_storage.filename}': {exc}")
 
 
 def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None):
-    """Runs real PyTorch inference, gradient XAI, temporal attention, LULC & hydrograph."""
+    """Runs real Autoencoder + Temporal Transformer inference, gradient XAI, LULC & hydrograph."""
+    if temporal_model is None:
+        raise RuntimeError("TemporalTransformerPredictor model is not loaded.")
+
     input_batch = seq_tensor.unsqueeze(0).to(DEVICE)  # [1, 3, 2, 256, 256]
+
+    ae_mse = None
+    if autoencoder is not None:
+        with torch.no_grad():
+            frames = seq_tensor.to(DEVICE)  # [3, 2, 256, 256]
+            recon, _ = autoencoder(frames)
+            ae_mse = round(float(F.mse_loss(recon, frames).item()), 5)
 
     with torch.no_grad():
         logits = temporal_model(input_batch)  # [1, 2, 256, 256]
@@ -233,26 +289,28 @@ def run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None):
     elif water_area_pct > 12.0:
         risk_level = "MODERATE"
 
-    # Real per-sample metrics if ground truth exists, otherwise real benchmark test metrics
-    bench = load_benchmark_metrics()
-    tt_bench = bench.get('models', {}).get('Temporal Transformer', {})
+    # Keep individual prediction metrics strictly separate from dataset benchmark metrics
     if gt_tensor is not None:
         pred_t = torch.tensor(binary_pred, dtype=torch.long)
         iou_v, acc_v, prec_v, rec_v, f1_v, dice_v = calculate_metrics(pred_t, gt_tensor)
         eval_metrics = {
+            'has_ground_truth': True,
             'iou': round(float(iou_v), 4),
             'dice': round(float(dice_v), 4),
             'accuracy': round(float(acc_v), 4),
             'precision': round(float(prec_v), 4),
             'recall': round(float(rec_v), 4),
+            'autoencoder_mse': ae_mse,
         }
     else:
         eval_metrics = {
-            'iou': tt_bench.get('iou', 0.0),
-            'dice': tt_bench.get('dice', 0.0),
-            'accuracy': tt_bench.get('accuracy', 0.0),
-            'precision': tt_bench.get('precision', 0.0),
-            'recall': tt_bench.get('recall', 0.0),
+            'has_ground_truth': False,
+            'iou': None,
+            'dice': None,
+            'accuracy': None,
+            'precision': None,
+            'recall': None,
+            'autoencoder_mse': ae_mse,
         }
 
     eval_metrics['confidence'] = round(float(np.mean(np.maximum(water_prob_map, 1.0 - water_prob_map)) * 100.0), 2)
@@ -418,20 +476,30 @@ def predict():
 @app.route('/api/upload', methods=['POST'])
 def upload_and_predict():
     files = request.files.getlist('file') or request.files.getlist('files')
-    if not files:
-        return jsonify({'error': 'No SAR image files provided.'}), 400
+    polarization = (request.form.get('polarization') or 'dual').lower().strip()
 
-    parsed_frames = [parse_uploaded_image(f) for f in files[:3]]
-    if len(parsed_frames) == 1:
-        seq_tensor = build_temporal_sequence_from_frame(torch.tensor(parsed_frames[0], dtype=torch.float32))
-    else:
-        while len(parsed_frames) < 3:
-            parsed_frames.append(parsed_frames[-1].copy())
-        seq_tensor = torch.tensor(np.array(parsed_frames), dtype=torch.float32)
+    if len(files) != 3:
+        return jsonify({
+            'error': f'Please upload exactly 3 genuine temporal SAR GeoTIFF files (T1, T2, T3). Received {len(files)} file(s).'
+        }), 400
 
+    parsed_frames = []
+    coords = None
+    try:
+        for f in files:
+            frame, file_coords = parse_uploaded_geotiff(f, polarization=polarization)
+            parsed_frames.append(frame)
+            if coords is None and file_coords is not None:
+                coords = file_coords
+    except ValueError as err:
+        return jsonify({'error': str(err)}), 400
+
+    seq_tensor = torch.tensor(np.array(parsed_frames), dtype=torch.float32)  # [3, 2, 256, 256]
     results = run_pytorch_pipeline_on_tensor(seq_tensor, gt_tensor=None)
-    results['uploaded_filename'] = files[0].filename
+    results['uploaded_filename'] = ', '.join(f.filename for f in files)
     results['files_count'] = len(files)
+    results['polarization'] = polarization
+    results['coordinates'] = coords
     return jsonify(results)
 
 

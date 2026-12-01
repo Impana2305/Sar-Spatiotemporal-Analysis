@@ -1,33 +1,51 @@
 import React, { useState } from 'react';
 import { Upload, CheckCircle2, FileUp, Cpu, Activity, AlertCircle, Eye, Layers } from 'lucide-react';
 
-export default function UploadPipeline({ runInference, handleFileUpload, loading, predictionData }) {
+export default function UploadPipeline({ handleFileUpload, loading, predictionData, uploadError, setUploadError }) {
   const [dragOver, setDragOver] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [polarization, setPolarization] = useState('dual');
+  const [localError, setLocalError] = useState(null);
+
+  const validateFiles = (files) => {
+    if (files.length !== 3) {
+      return `Please select exactly 3 genuine GeoTIFF acquisitions (T1, T2, T3). Selected ${files.length}.`;
+    }
+    const invalid = files.find((f) => !/\.(tif|tiff)$/i.test(f.name));
+    if (invalid) {
+      return `Unsupported file "${invalid.name}". Only GeoTIFF (.tif, .tiff) SAR files are supported.`;
+    }
+    return null;
+  };
+
+  const applySelection = (files) => {
+    setUploadError?.(null);
+    setLocalError(validateFiles(files));
+    setUploadedFiles(files.slice(0, 3));
+  };
 
   const handleFileDrop = (e) => {
     e.preventDefault();
     setDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const files = Array.from(e.dataTransfer.files);
-      setUploadedFiles(files);
+      applySelection(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleFileSelect = (e) => {
     if (e.target.files && e.target.files.length > 0) {
-      const files = Array.from(e.target.files);
-      setUploadedFiles(files);
+      applySelection(Array.from(e.target.files));
     }
   };
 
   const triggerPipeline = () => {
-    if (uploadedFiles.length > 0) {
-      handleFileUpload(uploadedFiles);
-    } else {
-      runInference();
+    const err = validateFiles(uploadedFiles);
+    if (err) {
+      setLocalError(err);
+      return;
     }
+    setLocalError(null);
+    handleFileUpload(uploadedFiles, polarization);
   };
 
   return (
@@ -50,7 +68,7 @@ export default function UploadPipeline({ runInference, handleFileUpload, loading
         <div className="lg:col-span-2 glass-panel p-6 space-y-5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 className="text-base font-bold text-white">Upload SAR Raster Data</h3>
-            <span className="text-xs font-mono text-slate-400">Accepted: GeoTIFF (.tif), PNG, JPG</span>
+            <span className="text-xs font-mono text-slate-400">Accepted: 3 GeoTIFF (.tif, .tiff) files (T1, T2, T3)</span>
           </div>
 
           {/* Drag and Drop Zone */}
@@ -73,7 +91,7 @@ export default function UploadPipeline({ runInference, handleFileUpload, loading
               onChange={handleFileSelect}
               className="hidden"
               id="sar-file-input"
-              accept=".tif,.tiff,.png,.jpg,.jpeg"
+              accept=".tif,.tiff"
             />
             <label htmlFor="sar-file-input" className="cursor-pointer space-y-3">
               <div className="p-4 rounded-2xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 mx-auto w-fit">
@@ -81,10 +99,10 @@ export default function UploadPipeline({ runInference, handleFileUpload, loading
               </div>
               <div>
                 <p className="text-sm font-semibold text-slate-200">
-                  Drag and drop temporal SAR imagery here, or <span className="text-cyan-400 underline">browse files</span>
+                  Drag and drop 3 temporal SAR GeoTIFFs here, or <span className="text-cyan-400 underline">browse files</span>
                 </p>
                 <p className="text-xs text-slate-400 mt-1">
-                  Upload 1 to 3 files representing $T_1$ (pre-flood), $T_2$ (peak flood), $T_3$ (post-flood)
+                  Select 3 genuine acquisitions in order: T1 (pre-flood), T2 (peak flood), T3 (post-flood)
                 </p>
               </div>
             </label>
@@ -127,6 +145,13 @@ export default function UploadPipeline({ runInference, handleFileUpload, loading
             </div>
           )}
 
+          {(localError || uploadError) && (
+            <div className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs font-mono flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{localError || uploadError}</span>
+            </div>
+          )}
+
           <button
             onClick={triggerPipeline}
             disabled={loading}
@@ -135,10 +160,10 @@ export default function UploadPipeline({ runInference, handleFileUpload, loading
             {loading ? <Activity className="w-5 h-5 animate-spin" /> : <Cpu className="w-5 h-5" />}
             <span>
               {loading
-                ? 'Parsing File & Executing PyTorch Model...'
-                : uploadedFiles.length > 0
-                ? `Analyze ${uploadedFiles.length} Uploaded Image File(s) with PyTorch`
-                : 'Run Benchmark Model & XAI Pipeline'}
+                ? 'Parsing GeoTIFFs & Executing PyTorch Models...'
+                : uploadedFiles.length === 3
+                ? `Analyze 3 SAR Acquisitions (${polarization.toUpperCase()}) with PyTorch`
+                : 'Select 3 Temporal GeoTIFFs (T1, T2, T3) to Analyze'}
             </span>
           </button>
 
@@ -181,7 +206,7 @@ export default function UploadPipeline({ runInference, handleFileUpload, loading
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
                 <span className="text-cyan-400 font-bold">1. REAL FILE PARSING</span>
                 <p className="text-slate-400 text-[11px] font-sans">
-                  Extracts pixel backscatter intensities from uploaded GeoTIFF/PNG files, resizes to 256x256, and normalizes VV/VH bands.
+                  Extracts pixel backscatter intensities from 3 GeoTIFF (.tif/.tiff) files, resizes to 256x256, and normalizes VV/VH bands.
                 </p>
               </div>
 

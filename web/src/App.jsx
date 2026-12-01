@@ -17,6 +17,8 @@ export default function App() {
   const [selectedSample, setSelectedSample] = useState(null);
   const [predictionData, setPredictionData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [uploadError, setUploadError] = useState(null);
+  const [apiError, setApiError] = useState(null);
 
   useEffect(() => {
     fetchInitialData();
@@ -24,6 +26,7 @@ export default function App() {
 
   const fetchInitialData = async () => {
     try {
+      setApiError(null);
       const [hRes, sRes, sampleRes] = await Promise.all([
         axios.get(`${API_BASE}/health`),
         axios.get(`${API_BASE}/stats`),
@@ -36,32 +39,11 @@ export default function App() {
         setSelectedSample(sampleRes.data[0]);
       }
     } catch (err) {
-      console.warn('Backend API connection failed, falling back to local state:', err);
-      setHealthInfo({ status: 'offline', device: 'CPU' });
-      setSamples([
-        {
-          id: 'mekong_delta_2020',
-          name: 'Mekong Delta, Vietnam',
-          coordinates: [10.2833, 105.9667],
-          date_t1: '2020-09-12 (Pre-Flood)',
-          date_t2: '2020-10-18 (Peak Monsoon)',
-          date_t3: '2020-11-04 (Receding)',
-          region: 'Southeast Asia',
-          description: 'Monsoon overflow along major agricultural delta system.',
-          seed: 101
-        },
-        {
-          id: 'rhine_basin_2021',
-          name: 'Rhine River Basin, Germany',
-          coordinates: [50.3569, 7.5890],
-          date_t1: '2021-07-02 (Pre-Event)',
-          date_t2: '2021-07-15 (Flash Flood)',
-          date_t3: '2021-07-28 (Post-Event)',
-          region: 'Central Europe',
-          description: 'Extreme rainfall event triggering riverbank bursts.',
-          seed: 202
-        }
-      ]);
+      console.error('Backend API connection failed:', err);
+      setHealthInfo({ status: 'offline', device: 'unavailable' });
+      setSamples([]);
+      setSelectedSample(null);
+      setApiError('Unable to reach backend API. Ensure the Flask server is running.');
     }
   };
 
@@ -85,37 +67,38 @@ export default function App() {
     }
   };
 
-  const handleFileUpload = async (files) => {
-    if (!files || files.length === 0) {
-      runInference();
+  const handleFileUpload = async (files, polarization = 'dual') => {
+    setUploadError(null);
+    if (!files || files.length !== 3) {
+      setUploadError('Please select exactly 3 genuine GeoTIFF SAR files (T1, T2, T3).');
       return;
     }
     setLoading(true);
     try {
       const formData = new FormData();
       files.forEach((f) => formData.append('files', f));
-      
+      formData.append('polarization', polarization);
+
       const res = await axios.post(`${API_BASE}/upload`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
-      
+
       setPredictionData(res.data);
       setSelectedSample({
         id: 'uploaded_raster',
-        name: `Custom Upload: ${files[0].name}`,
-        coordinates: [10.2833, 105.9667],
-        date_t1: 'User Upload T1',
-        date_t2: 'User Upload T2 (Peak)',
-        date_t3: 'User Upload T3 (Recession)',
-        region: 'Uploaded SAR Raster',
-        description: `Parsed ${files.length} real SAR image(s) through PyTorch ConvAutoencoder + Transformer model.`,
-        seed: 999
+        name: `Uploaded SAR Sequence (${polarization.toUpperCase()})`,
+        coordinates: res.data.coordinates || [0, 0],
+        date_t1: files[0].name,
+        date_t2: files[1].name,
+        date_t3: files[2].name,
+        region: `Uploaded GeoTIFF (${polarization.toUpperCase()})`,
+        description: `Processed 3 genuine SAR acquisitions (${files.map((f) => f.name).join(', ')}) through ConvAutoencoder + Temporal Transformer.`,
       });
 
-      // Seamless user flow: Auto-navigate to Dashboard tab to view full assessment!
       setActiveTab('dashboard');
     } catch (err) {
-      console.error('File upload error:', err);
+      const msg = err?.response?.data?.error || err?.message || 'Failed to process uploaded SAR files.';
+      setUploadError(msg);
     } finally {
       setLoading(false);
     }
@@ -126,6 +109,12 @@ export default function App() {
       <Navbar activeTab={activeTab} setActiveTab={setActiveTab} healthInfo={healthInfo} />
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-6">
+        {apiError && (
+          <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs font-mono">
+            {apiError}
+          </div>
+        )}
+
         {activeTab === 'dashboard' && (
           <Dashboard
             stats={stats}
@@ -141,11 +130,11 @@ export default function App() {
 
         {activeTab === 'upload' && (
           <UploadPipeline
-            runInference={runInference}
             handleFileUpload={handleFileUpload}
             loading={loading}
             predictionData={predictionData}
-            setActiveTab={setActiveTab}
+            uploadError={uploadError}
+            setUploadError={setUploadError}
           />
         )}
 
